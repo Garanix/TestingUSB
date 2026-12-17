@@ -1,1 +1,344 @@
-#Test 
+' USB awareness demo - local-only, explicitly labelled simulation.
+' Run only with authorisation. No elevation, email, network, or input blocking.
+' The embedded PowerShell creates a WPF window in the current user session.
+' It reads Recent shortcut metadata, not document contents.
+' Temporary files are removed after a normal exit. Forced termination can leave them.
+Option Explicit
+
+Dim fso, shell, tempRoot, workDir, psPath, errPath, psExe
+Dim source, output, line, payloadLines, command, result
+Dim errorNumber, errorDescription, errorText, errorReader
+
+
+Set fso = CreateObject("Scripting.FileSystemObject")
+Set shell = CreateObject("WScript.Shell")
+errorNumber = Err.Number
+errorDescription = Err.Description
+On Error GoTo 0
+If errorNumber <> 0 Then
+    MsgBox "Cannot initialise the script: " & errorDescription, vbExclamation, "Simulation"
+    WScript.Quit 1
+End If
+
+psExe = shell.ExpandEnvironmentStrings("%SystemRoot%") & _
+    "\System32\WindowsPowerShell\v1.0\powershell.exe"
+If fso.FileExists(shell.ExpandEnvironmentStrings("%SystemRoot%") & _
+    "\Sysnative\WindowsPowerShell\v1.0\powershell.exe") Then
+    psExe = shell.ExpandEnvironmentStrings("%SystemRoot%") & _
+        "\Sysnative\WindowsPowerShell\v1.0\powershell.exe"
+End If
+If Not fso.FileExists(psExe) Then
+    MsgBox "Windows PowerShell was not found. No simulation was started.", _
+        vbExclamation, "Simulation"
+    WScript.Quit 1
+End If
+
+workDir = ""
+On Error Resume Next
+tempRoot = fso.GetSpecialFolder(2).Path
+workDir = fso.BuildPath(tempRoot, "USB-Awareness-" & fso.GetTempName)
+fso.CreateFolder workDir
+errorNumber = Err.Number
+errorDescription = Err.Description
+On Error GoTo 0
+If errorNumber <> 0 Then
+    MsgBox "Cannot create the temporary folder: " & errorDescription, _
+        vbExclamation, "Simulation"
+    WScript.Quit 1
+End If
+
+psPath = fso.BuildPath(workDir, "demo.ps1")
+errPath = fso.BuildPath(workDir, "error.txt")
+payloadLines = 0
+On Error Resume Next
+Set source = fso.OpenTextFile(WScript.ScriptFullName, 1, False, 0)
+Set output = fso.CreateTextFile(psPath, True, True)
+If Err.Number = 0 Then
+    Do Until source.AtEndOfStream
+        line = source.ReadLine
+        If Left(line, 4) = "'PS|" Then
+            output.WriteLine Mid(line, 5)
+            payloadLines = payloadLines + 1
+        End If
+    Loop
+End If
+errorNumber = Err.Number
+errorDescription = Err.Description
+If IsObject(source) Then source.Close
+If IsObject(output) Then output.Close
+On Error GoTo 0
+If errorNumber <> 0 Or payloadLines = 0 Then
+    MsgBox "Cannot prepare the simulation: " & errorDescription, vbExclamation, "Simulation"
+    Cleanup
+    WScript.Quit 1
+End If
+
+' The console is hidden, but the GUI is visible. No execution-policy bypass is used.
+command = Quote(psExe) & " -NoLogo -NoProfile -STA -WindowStyle Hidden -File " & _
+    Quote(psPath) & " -ErrorFile " & Quote(errPath)
+On Error Resume Next
+result = shell.Run(command, 0, True)
+errorNumber = Err.Number
+errorDescription = Err.Description
+On Error GoTo 0
+
+If errorNumber <> 0 Then
+    MsgBox "Cannot launch the simulation: " & errorDescription, vbExclamation, "Simulation"
+    Cleanup
+    WScript.Quit 1
+End If
+If result <> 0 Then
+    errorText = "The simulation could not run. Your organisation may block" & vbCrLf & _
+        "VBScript, temporary PowerShell scripts, or WPF. Ask IT to review it." & vbCrLf & _
+        "This script does not change or bypass those restrictions."
+    On Error Resume Next
+    If fso.FileExists(errPath) Then
+        Set errorReader = fso.OpenTextFile(errPath, 1, False, -1)
+        errorText = errorText & vbCrLf & vbCrLf & Left(errorReader.ReadAll, 1800)
+        errorReader.Close
+    End If
+    On Error GoTo 0
+    MsgBox errorText, vbExclamation, "Simulation could not start"
+End If
+Cleanup
+WScript.Quit result
+
+Function Quote(value)
+    Quote = Chr(34) & value & Chr(34)
+End Function
+
+Sub Cleanup()
+    On Error Resume Next
+    If Len(workDir) > 0 Then
+        If fso.FolderExists(workDir) Then fso.DeleteFolder workDir, True
+    End If
+    On Error GoTo 0
+End Sub
+
+' Embedded PowerShell below. Keep the 'PS| prefix on every payload line.
+'PS|param([string]$ErrorFile)
+'PS|$ErrorActionPreference = 'Stop'
+'PS|$timer = $null
+'PS|try {
+'PS|    Add-Type -AssemblyName PresentationFramework, PresentationCore, WindowsBase
+'PS|    $autoCloseSeconds = 120
+'PS|    $user = [Environment]::UserName
+'PS|    $computer = [Environment]::MachineName
+'PS|    $account = [Security.Principal.WindowsIdentity]::GetCurrent().Name
+'PS|    $recentMessage = ''
+'PS|    $recentRows = @()
+'PS|    try {
+'PS|        $recentPath = [Environment]::GetFolderPath([Environment+SpecialFolder]::Recent)
+'PS|        if ([string]::IsNullOrWhiteSpace($recentPath)) {
+'PS|            throw 'The current-user Recent folder is unavailable.'
+'PS|        }
+'PS|        $recentRows = @(Get-ChildItem -LiteralPath $recentPath -Filter '*.lnk' -File |
+'PS|            Sort-Object LastWriteTime -Descending | Select-Object -First 10 |
+'PS|            ForEach-Object {
+'PS|                [pscustomobject]@{
+'PS|                    Shortcut = $_.BaseName
+'PS|                    Updated = $_.LastWriteTime.ToString('yyyy-MM-dd HH:mm')
+'PS|                }
+'PS|            })
+'PS|        if ($recentRows.Count -eq 0) {
+'PS|            $recentMessage = 'No Recent shortcuts were available. History may be disabled or cleared.'
+'PS|        }
+'PS|    } catch {
+'PS|        $recentMessage = 'Recent shortcuts could not be read in this user session.'
+'PS|    }
+'PS|    $osText = 'Not available'
+'PS|    $uptimeText = 'Not available'
+'PS|    $ramText = 'Not available'
+'PS|    $modelText = 'Not available'
+'PS|    try {
+'PS|        $os = Get-CimInstance -ClassName Win32_OperatingSystem -OperationTimeoutSec 3
+'PS|        $osText = '{0} (build {1})' -f $os.Caption, $os.BuildNumber
+'PS|        $up = (Get-Date) - $os.LastBootUpTime
+'PS|        $uptimeText = '{0}d {1}h {2}m since boot' -f $up.Days, $up.Hours, $up.Minutes
+'PS|    } catch { }
+'PS|    try {
+'PS|        $system = Get-CimInstance -ClassName Win32_ComputerSystem -OperationTimeoutSec 3
+'PS|        $ramText = '{0:N1} GiB installed' -f ($system.TotalPhysicalMemory / 1GB)
+'PS|        $modelText = '{0} {1}' -f $system.Manufacturer, $system.Model
+'PS|    } catch { }
+'PS|
+'PS|    [xml]$xaml = @'
+'PS|<Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+'PS|        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+'PS|        Title="USB awareness - SIMULATION" WindowStyle="None" WindowState="Maximized"
+'PS|        ResizeMode="NoResize" Background="#075BA8" Foreground="White"
+'PS|        FontFamily="Segoe UI" FontSize="16" Topmost="False">
+'PS|  <Window.Resources>
+'PS|    <Style TargetType="TextBlock">
+'PS|      <Setter Property="TextWrapping" Value="Wrap"/>
+'PS|    </Style>
+'PS|    <Style TargetType="Button">
+'PS|      <Setter Property="Padding" Value="18,10"/>
+'PS|      <Setter Property="Margin" Value="0,0,12,0"/>
+'PS|      <Setter Property="Background" Value="#E7F2FC"/>
+'PS|      <Setter Property="Foreground" Value="#063969"/>
+'PS|      <Setter Property="FontSize" Value="16"/>
+'PS|    </Style>
+'PS|  </Window.Resources>
+'PS|  <Grid Margin="32,20">
+'PS|    <Grid.RowDefinitions>
+'PS|      <RowDefinition Height="Auto"/>
+'PS|      <RowDefinition Height="*"/>
+'PS|      <RowDefinition Height="Auto"/>
+'PS|    </Grid.RowDefinitions>
+'PS|    <Border Padding="14,9" Background="#063D70" CornerRadius="6">
+'PS|      <TextBlock FontWeight="Bold"
+'PS|                 Text="SIMULATION ONLY  |  No real crash  |  Esc or Alt+F4 to exit"/>
+'PS|    </Border>
+'PS|    <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto" Margin="0,18,0,12">
+'PS|      <StackPanel>
+'PS|        <TextBlock Text=":(" FontSize="76" FontWeight="Light"/>
+'PS|        <TextBlock Text="IT-Security Alert" FontSize="34" FontWeight="SemiBold"/>
+'PS|        <TextBlock x:Name="Greeting" FontSize="25" Margin="0,10,0,4"/>
+'PS|        <TextBlock Text="An unknown USB device is a reason to pause, not press Run."
+'PS|                   FontSize="20" Margin="0,0,0,8"/>
+'PS|        <TextBlock Text="Please notify your IT department using your usual trusted channel. This is an awareness demonstration, not a confirmed security incident."/>
+'PS|        <TextBlock Margin="0,10,0,18" Foreground="#D8EEFF"
+'PS|                   Text="This demo sends no email, reads no document contents, blocks no input, and makes no network requests."/>
+'PS|        <Grid>
+'PS|          <Grid.ColumnDefinitions>
+'PS|            <ColumnDefinition Width="2*"/>
+'PS|            <ColumnDefinition Width="3*"/>
+'PS|          </Grid.ColumnDefinitions>
+'PS|          <Border Background="#064E90" Padding="18" CornerRadius="8" Margin="0,0,14,0">
+'PS|            <StackPanel>
+'PS|              <TextBlock Text="YOUR LOCAL SESSION" FontWeight="Bold" Margin="0,0,0,12"/>
+'PS|              <TextBlock x:Name="SessionInfo" FontSize="15"/>
+'PS|              <TextBlock Text="These are local observations, not evidence of compromise."
+'PS|                         Margin="0,14,0,0" Foreground="#D8EEFF" FontSize="13"/>
+'PS|            </StackPanel>
+'PS|          </Border>
+'PS|          <Border Grid.Column="1" Background="#064E90" Padding="18" CornerRadius="8">
+'PS|            <StackPanel>
+'PS|              <TextBlock Text="UP TO 10 RECENT SHORTCUTS" FontWeight="Bold" Margin="0,0,0,8"/>
+'PS|              <TextBlock FontSize="13" Foreground="#D8EEFF" Margin="0,0,0,10"
+'PS|                         Text="Sorted by shortcut modification time. This is not a definitive file-access history; entries can also represent folders or other items."/>
+'PS|              <ListView x:Name="RecentList" Height="250" Background="#F4F9FE"
+'PS|                        Foreground="#092E50" FontSize="14" BorderThickness="0">
+'PS|                <ListView.View>
+'PS|                  <GridView>
+'PS|                    <GridViewColumn Header="Shortcut name" Width="285"
+'PS|                                    DisplayMemberBinding="{Binding Shortcut}"/>
+'PS|                    <GridViewColumn Header="Shortcut updated" Width="160"
+'PS|                                    DisplayMemberBinding="{Binding Updated}"/>
+'PS|                  </GridView>
+'PS|                </ListView.View>
+'PS|              </ListView>
+'PS|              <TextBlock x:Name="RecentStatus" FontSize="13" Margin="0,8,0,0"/>
+'PS|              <TextBlock FontSize="13" Foreground="#D8EEFF" Margin="0,8,0,0"
+'PS|                         Text="Names only: no file paths or document contents are shown. Nothing here is uploaded."/>
+'PS|            </StackPanel>
+'PS|          </Border>
+'PS|        </Grid>
+'PS|        <Border Background="#064E90" Padding="18" CornerRadius="8" Margin="0,16,0,0">
+'PS|          <StackPanel>
+'PS|            <TextBlock Text="HIGHLY SCIENTIFIC SIMULATED DIAGNOSTICS" FontWeight="Bold"/>
+'PS|            <TextBlock x:Name="Joke" FontSize="18" Margin="0,8,0,10"/>
+'PS|            <ProgressBar x:Name="Progress" Minimum="0" Maximum="100" Height="10"
+'PS|                         Foreground="#A9E9C5" Background="#063D70"/>
+'PS|            <TextBlock x:Name="ProgressText" FontSize="13" Margin="0,8,0,0"/>
+'PS|          </StackPanel>
+'PS|        </Border>
+'PS|      </StackPanel>
+'PS|    </ScrollViewer>
+'PS|    <Grid Grid.Row="2">
+'PS|      <Grid.ColumnDefinitions>
+'PS|        <ColumnDefinition Width="*"/>
+'PS|        <ColumnDefinition Width="Auto"/>
+'PS|      </Grid.ColumnDefinitions>
+'PS|      <TextBlock x:Name="Countdown" VerticalAlignment="Center" FontSize="14"/>
+'PS|      <StackPanel Grid.Column="1" Orientation="Horizontal">
+'PS|        <Button x:Name="TipsButton" Content="What should I do?"/>
+'PS|        <Button x:Name="ExitButton" Content="Exit simulation" IsCancel="True" Margin="0"/>
+'PS|      </StackPanel>
+'PS|    </Grid>
+'PS|  </Grid>
+'PS|</Window>
+'PS|'@
+'PS|    $reader = New-Object System.Xml.XmlNodeReader $xaml
+'PS|    try { $window = [Windows.Markup.XamlReader]::Load($reader) }
+'PS|    finally { $reader.Close() }
+'PS|    $ui = @{}
+'PS|    foreach ($name in @('Greeting','SessionInfo','RecentList','RecentStatus','Joke',
+'PS|                        'Progress','ProgressText','Countdown','TipsButton','ExitButton')) {
+'PS|        $ui[$name] = $window.FindName($name)
+'PS|    }
+'PS|    $ui.Greeting.Text = 'Hello, {0}. Your computer is fine; this screen is a simulation.' -f $user
+'PS|    $ui.SessionInfo.Text = @(
+'PS|        "Account: $account"
+'PS|        "Computer: $computer"
+'PS|        "Windows: $osText"
+'PS|        "Device: $modelText"
+'PS|        "Memory: $ramText"
+'PS|        "Uptime: $uptimeText"
+'PS|        ('PowerShell: {0}' -f $PSVersionTable.PSVersion)
+'PS|        ('Local start time: {0}' -f (Get-Date -Format 'yyyy-MM-dd HH:mm:ss'))
+'PS|    ) -join [Environment]::NewLine
+'PS|    $ui.RecentList.ItemsSource = $recentRows
+'PS|    $ui.RecentStatus.Text = $recentMessage
+'PS|    $jokes = @(
+'PS|        'Checking whether the USB stick came with a suspiciously free lunch...'
+'PS|        'Polishing the blue pixels. No actual cleaning products involved.'
+'PS|        'Consulting the office rubber duck. It recommends asking IT.'
+'PS|        'Downloading extra common sense... just kidding. No downloads.'
+'PS|        'Coffee supply: not measured. Emergency biscuit protocol: imaginary.'
+'PS|        'Your files were not opened. Their shortcut names were enough for this demo.'
+'PS|        'Security superpower unlocked: pause, disconnect safely, and report.'
+'PS|    )
+'PS|    $state = @{ Started = [DateTime]::UtcNow; JokeIndex = 0 }
+'PS|    $ui.Joke.Text = $jokes[0]
+'PS|    $ui.ProgressText.Text = '0% pretend diagnostics. No real security scan is running.'
+'PS|    $ui.Countdown.Text = "Closes automatically in $autoCloseSeconds seconds. You can exit now."
+'PS|    $timer = New-Object Windows.Threading.DispatcherTimer
+'PS|    $timer.Interval = [TimeSpan]::FromSeconds(1)
+'PS|    $timer.Add_Tick({
+'PS|        $elapsed = [int][Math]::Floor(([DateTime]::UtcNow - $state.Started).TotalSeconds)
+'PS|        $remaining = [Math]::Max(0, $autoCloseSeconds - $elapsed)
+'PS|        $percent = [Math]::Min(100, $elapsed * 5)
+'PS|        $ui.Progress.Value = $percent
+'PS|        $ui.ProgressText.Text = "$percent% pretend diagnostics. No real security scan is running."
+'PS|        $ui.Countdown.Text = "Closes automatically in $remaining seconds. Esc or Exit closes now."
+'PS|        $index = [int][Math]::Floor($elapsed / 4) % $jokes.Count
+'PS|        if ($index -ne $state.JokeIndex) {
+'PS|            $state.JokeIndex = $index
+'PS|            $ui.Joke.Text = $jokes[$index]
+'PS|        }
+'PS|        if ($remaining -le 0) { $window.Close() }
+'PS|    })
+'PS|    $ui.ExitButton.Add_Click({ $window.Close() })
+'PS|    $window.Add_PreviewKeyDown({
+'PS|        param($sender, $eventArgs)
+'PS|        if ($eventArgs.Key -eq [Windows.Input.Key]::Escape) {
+'PS|            $eventArgs.Handled = $true
+'PS|            $window.Close()
+'PS|        }
+'PS|    })
+'PS|    $ui.TipsButton.Add_Click({
+'PS|        $text = @(
+'PS|            '1. Do not run files from an unknown USB device.'
+'PS|            '2. Disconnect it safely and avoid plugging it into another computer.'
+'PS|            '3. Contact IT using your usual trusted channel.'
+'PS|            '4. Tell IT what happened and approximately when.'
+'PS|            ''
+'PS|            'This demo has not sent an email or made a security incident report.'
+'PS|        ) -join [Environment]::NewLine
+'PS|        [Windows.MessageBox]::Show($window, $text, 'USB awareness - next steps',
+'PS|            [Windows.MessageBoxButton]::OK, [Windows.MessageBoxImage]::Information) | Out-Null
+'PS|    })
+'PS|    $window.Add_ContentRendered({ $state.Started = [DateTime]::UtcNow; $timer.Start() })
+'PS|    $window.Add_Closed({ $timer.Stop() })
+'PS|    [void]$window.ShowDialog()
+'PS|} catch {
+'PS|    if (-not [string]::IsNullOrWhiteSpace($ErrorFile)) {
+'PS|        try { $_.Exception.Message | Set-Content -LiteralPath $ErrorFile -Encoding Unicode }
+'PS|        catch { }
+'PS|    }
+'PS|    exit 1
+'PS|} finally {
+'PS|    if ($null -ne $timer) { $timer.Stop() }
+'PS|}
