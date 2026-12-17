@@ -127,7 +127,7 @@ Function TryEmail(sh)
         Exit Function
     End If
 
-    WScript.Sleep 300
+    WScript.Sleep 1000
 
     Err.Clear
     sh.SendKeys "^{ENTER}"
