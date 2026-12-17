@@ -84,36 +84,64 @@ WScript.Quit 0
 Function TryEmail(sh)
     Dim uri, activated, attempt
     On Error Resume Next
-    TryEmail = "Email draft could not be opened; sending was not attempted."
+
+    TryEmail = "Email draft could not be opened; sending was skipped."
+
     uri = "mailto:max.gersonde@fichtner.de" & _
         "?subject=USB-Campaign" & _
         "&body=I%20plugged%20in%20a%20foreign%20USB%20Device"
+
     Err.Clear
     sh.Run uri, 1, False
     If Err.Number <> 0 Then Exit Function
 
-    TryEmail = "Email draft could not be activated; sending was skipped."
+    ' Give the mail application time to open the draft.
+    WScript.Sleep 3000
+
+    ' Allow up to another 30 seconds for a matching window.
     activated = False
-    For attempt = 1 To 30
-        WScript.Sleep 500
+    For attempt = 1 To 60
         Err.Clear
         activated = sh.AppActivate("USB-Campaign")
         If Err.Number <> 0 Then activated = False
+
         If activated Then Exit For
+        WScript.Sleep 500
     Next
-    If Not activated Then Exit Function
-    WScript.Sleep 1500
+
+    If Not activated Then
+        TryEmail = "No USB-Campaign draft window was found; sending was skipped."
+        Exit Function
+    End If
+
+    ' Window activation does not prove the draft has finished loading.
+    WScript.Sleep 3000
+
+    ' Reactivate immediately before issuing the shortcut.
     Err.Clear
     activated = sh.AppActivate("USB-Campaign")
     If Err.Number <> 0 Then activated = False
-    If Not activated Then Exit Function
 
-    TryEmail = "Email send shortcut could not be issued."
+    If Not activated Then
+        TryEmail = "Draft activation failed before sending; shortcut skipped."
+        Exit Function
+    End If
+
+    WScript.Sleep 300
+
     Err.Clear
     sh.SendKeys "^{ENTER}"
-    If Err.Number <> 0 Then Exit Function
-    TryEmail = "Send shortcut issued; email submission and delivery were not verified."
-    WScript.Sleep 2000
+
+    If Err.Number <> 0 Then
+        TryEmail = "Ctrl+Enter could not be issued; sending was not verified."
+        Exit Function
+    End If
+
+    ' Prevent the campaign popup appearing immediately afterward.
+    WScript.Sleep 8000
+
+    TryEmail = "Ctrl+Enter issued; email sending and delivery were not verified."
+    Err.Clear
     On Error GoTo 0
 End Function
 
