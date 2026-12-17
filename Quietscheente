@@ -238,10 +238,10 @@ End Function
 'PS|  </Window.Resources>
 'PS|  <ScrollViewer VerticalScrollBarVisibility="Disabled" HorizontalScrollBarVisibility="Disabled">
 'PS|    <StackPanel Margin="42,24">
-'PS|      <TextBlock Text=":(" FontSize="76" FontWeight="Light"/>
-'PS|      <TextBlock Text="IT-Security Alert" FontSize="36" FontWeight="SemiBold"/>
+'PS|      <TextBlock Text="Script Started" FontSize="76" FontWeight="Light"/>
+'PS|      <TextBlock Text="Downloading Data" FontSize="36" FontWeight="SemiBold"/>
 'PS|      <TextBlock x:Name="Greeting" FontSize="25" Margin="0,12,0,6"/>
-'PS|      <TextBlock Text="Please contact your IT department using your usual trusted channel."
+'PS|      <TextBlock Text=""
 'PS|                 FontSize="20" Margin="0,0,0,24"/>
 'PS|      <Grid>
 'PS|        <Grid.ColumnDefinitions>
