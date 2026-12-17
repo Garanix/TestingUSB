@@ -1,7 +1,13 @@
 Option Explicit
 
-Dim fso, shell, workDir, psPath, psExe
-Dim source, output, line, payloadLines, command, result, failed
+' Authorised awareness exercise. No temporary .ps1 is written.
+' Order: launch new Outlook; blue screen; email attempt; campaign explanation.
+' Only this script's blue window is awaited, not Outlook's lifetime.
+' Email submission/delivery are not verified. No Teams message is sent.
+' Esc and Alt+F4 remain available. No security settings or input devices change.
+
+Dim fso, shell, psExe, source, line, payload, encoded
+Dim command, result, failed, mailStatus, debrief, screenStatus
 
 On Error Resume Next
 Set fso = CreateObject("Scripting.FileSystemObject")
@@ -18,99 +24,178 @@ If fso.FileExists(shell.ExpandEnvironmentStrings("%SystemRoot%") & _
 End If
 If Not fso.FileExists(psExe) Then WScript.Quit 1
 
-workDir = ""
+payload = ""
 On Error Resume Next
-workDir = fso.BuildPath(fso.GetSpecialFolder(2).Path, _
-    "USB-Awareness-" & fso.GetTempName)
-fso.CreateFolder workDir
-failed = (Err.Number <> 0)
-On Error GoTo 0
-If failed Then WScript.Quit 1
-
-psPath = fso.BuildPath(workDir, "demo.ps1")
-payloadLines = 0
-On Error Resume Next
+Err.Clear
 Set source = fso.OpenTextFile(WScript.ScriptFullName, 1, False, 0)
-Set output = fso.CreateTextFile(psPath, True, True)
 If Err.Number = 0 Then
     Do Until source.AtEndOfStream
         line = source.ReadLine
-        If Left(line, 4) = "'PS|" Then
-            output.WriteLine Mid(line, 5)
-            payloadLines = payloadLines + 1
-        End If
+        If Left(line, 4) = "'PS|" Then payload = payload & Mid(line, 5) & vbCrLf
     Loop
 End If
 failed = (Err.Number <> 0)
 If IsObject(source) Then source.Close
-If IsObject(output) Then output.Close
 On Error GoTo 0
-If failed Or payloadLines = 0 Then
-    Cleanup
-    WScript.Quit 1
-End If
+If failed Or Len(payload) = 0 Then WScript.Quit 1
 
-command = Quote(psExe) & _
-    " -NoLogo -NoProfile -STA -WindowStyle Hidden -File " & Quote(psPath)
 On Error Resume Next
+Err.Clear
+encoded = EncodePowerShell(payload)
+failed = (Err.Number <> 0)
+On Error GoTo 0
+If failed Or Len(encoded) = 0 Then WScript.Quit 1
+command = Quote(psExe) & _
+    " -NoLogo -NoProfile -STA -WindowStyle Hidden -EncodedCommand " & encoded
+If Len(command) > 32766 Then WScript.Quit 1
+
+' True waits until the blue-screen PowerShell process returns.
+' The email function is not called before this point.
+On Error Resume Next
+Err.Clear
 result = shell.Run(command, 0, True)
 failed = (Err.Number <> 0)
 On Error GoTo 0
-Cleanup
 If failed Then WScript.Quit 1
-WScript.Quit result
+If result <> 0 And result <> 2 Then WScript.Quit result
+
+On Error Resume Next
+Err.Clear
+mailStatus = TryEmail(shell)
+If Err.Number <> 0 Then mailStatus = "Email step failed; sending was not verified."
+Err.Clear
+On Error GoTo 0
+
+screenStatus = "The blue window closed after its 60-second display."
+If result = 2 Then screenStatus = "You closed the blue window early."
+debrief = "This was an IT security awareness campaign." & vbCrLf & vbCrLf & _
+    screenStatus & vbCrLf & _
+    "The blue screen and progress display were simulated." & vbCrLf & _
+    "No software was installed and no document contents were read." & vbCrLf & _
+    "Email status: " & mailStatus & vbCrLf & _
+    "This script did not send a Teams message." & vbCrLf & vbCrLf & _
+    "Only local session details and Recent shortcut names were displayed." & vbCrLf & _
+    "Recent shortcuts are not a definitive history of opened files." & vbCrLf & vbCrLf & _
+    "Do not run files from unknown USB devices or connect them to another PC." & vbCrLf & _
+    "Contact IT through your usual trusted channel."
+MsgBox debrief, vbInformation, "IT security awareness campaign"
+WScript.Quit 0
+
+Function TryEmail(sh)
+    Dim uri, activated, attempt
+    On Error Resume Next
+    TryEmail = "Email draft could not be opened; sending was not attempted."
+    uri = "mailto:max.gersonde@fichtner.de" & _
+        "?subject=USB-Campaign" & _
+        "&body=I%20plugged%20in%20a%20foreign%20USB%20Device"
+    Err.Clear
+    sh.Run uri, 1, False
+    If Err.Number <> 0 Then Exit Function
+
+    TryEmail = "Email draft could not be activated; sending was skipped."
+    activated = False
+    For attempt = 1 To 30
+        WScript.Sleep 500
+        Err.Clear
+        activated = sh.AppActivate("USB-Campaign")
+        If Err.Number <> 0 Then activated = False
+        If activated Then Exit For
+    Next
+    If Not activated Then Exit Function
+    WScript.Sleep 1500
+    Err.Clear
+    activated = sh.AppActivate("USB-Campaign")
+    If Err.Number <> 0 Then activated = False
+    If Not activated Then Exit Function
+
+    TryEmail = "Email send shortcut could not be issued."
+    Err.Clear
+    sh.SendKeys "^{ENTER}"
+    If Err.Number <> 0 Then Exit Function
+    TryEmail = "Send shortcut issued; email submission and delivery were not verified."
+    WScript.Sleep 2000
+    On Error GoTo 0
+End Function
 
 Function Quote(value)
     Quote = Chr(34) & value & Chr(34)
 End Function
 
-Sub Cleanup()
-    On Error Resume Next
-    If Len(workDir) > 0 Then
-        If fso.FolderExists(workDir) Then fso.DeleteFolder workDir, True
-    End If
-    On Error GoTo 0
-End Sub
+Function EncodePowerShell(text)
+    Dim stream, bytes, document, node, value
+    Set stream = CreateObject("ADODB.Stream")
+    stream.Type = 2
+    stream.Charset = "unicode"
+    stream.Open
+    stream.WriteText text
+    stream.Position = 0
+    stream.Type = 1
+    stream.Position = 2
+    bytes = stream.Read
+    stream.Close
+    Set document = CreateObject("MSXML2.DOMDocument.6.0")
+    Set node = document.createElement("base64")
+    node.dataType = "bin.base64"
+    node.nodeTypedValue = bytes
+    value = Replace(node.Text, vbCr, "")
+    value = Replace(value, vbLf, "")
+    EncodePowerShell = Replace(value, " ", "")
+End Function
 
 ' Keep the 'PS| prefix on each embedded PowerShell line.
 'PS|$ErrorActionPreference = 'Stop'
-'PS|$timer = $null
 'PS|$window = $null
+'PS|$timer = $null
+'PS|$exitCode = 1
 'PS|try {
-'PS|    Add-Type -AssemblyName PresentationFramework, PresentationCore, WindowsBase
-'PS|    $autoCloseSeconds = 60
-'PS|    $user = [Environment]::UserName
-'PS|    $computer = [Environment]::MachineName
-'PS|    $account = [Security.Principal.WindowsIdentity]::GetCurrent().Name
-'PS|    $recentRows = @()
+'PS|    # Request new Outlook startup only. No mailto draft or send action yet.
 'PS|    try {
-'PS|        $recentPath = [Environment]::GetFolderPath([Environment+SpecialFolder]::Recent)
-'PS|        if (-not [string]::IsNullOrWhiteSpace($recentPath)) {
-'PS|            $recentRows = @(Get-ChildItem -LiteralPath $recentPath -Filter '*.lnk' -File |
+'PS|        $package = Get-AppxPackage -Name Microsoft.OutlookForWindows |
+'PS|            Select-Object -First 1
+'PS|        if ($null -ne $package) {
+'PS|            $manifest = Get-AppxPackageManifest -Package $package.PackageFullName
+'PS|            $apps = @($manifest.Package.Applications.Application)
+'PS|            $app = $apps | Where-Object { $_.Executable -like '*olk.exe' } |
+'PS|                Select-Object -First 1
+'PS|            if ($null -eq $app) { $app = $apps | Select-Object -First 1 }
+'PS|            if ($null -ne $app) {
+'PS|                $appId = '{0}!{1}' -f $package.PackageFamilyName, $app.Id
+'PS|                Start-Process -FilePath (Join-Path $env:WINDIR 'explorer.exe') `
+'PS|                    -ArgumentList ('shell:AppsFolder\' + $appId)
+'PS|            }
+'PS|        }
+'PS|    } catch { }
+'PS|
+'PS|    Add-Type -AssemblyName PresentationFramework, PresentationCore, WindowsBase
+'PS|    $seconds = 60
+'PS|    $recent = @()
+'PS|    try {
+'PS|        $path = [Environment]::GetFolderPath([Environment+SpecialFolder]::Recent)
+'PS|        if (-not [string]::IsNullOrWhiteSpace($path)) {
+'PS|            $recent = @(Get-ChildItem -LiteralPath $path -Filter '*.lnk' -File |
 'PS|                Sort-Object LastWriteTime -Descending | Select-Object -First 10 |
 'PS|                ForEach-Object {
 'PS|                    [pscustomobject]@{
-'PS|                        Shortcut = $_.BaseName
+'PS|                        Name = $_.BaseName
 'PS|                        Updated = $_.LastWriteTime.ToString('yyyy-MM-dd HH:mm')
 'PS|                    }
 'PS|                })
 'PS|        }
 'PS|    } catch { }
-'PS|
 'PS|    $osText = 'Not available'
-'PS|    $uptimeText = 'Not available'
-'PS|    $ramText = 'Not available'
-'PS|    $modelText = 'Not available'
+'PS|    $uptime = 'Not available'
+'PS|    $memory = 'Not available'
+'PS|    $model = 'Not available'
 'PS|    try {
-'PS|        $os = Get-CimInstance -ClassName Win32_OperatingSystem -OperationTimeoutSec 3
+'PS|        $os = Get-CimInstance Win32_OperatingSystem -OperationTimeoutSec 3
 'PS|        $osText = '{0} (build {1})' -f $os.Caption, $os.BuildNumber
 'PS|        $up = (Get-Date) - $os.LastBootUpTime
-'PS|        $uptimeText = '{0}d {1}h {2}m since boot' -f $up.Days, $up.Hours, $up.Minutes
+'PS|        $uptime = '{0}d {1}h {2}m' -f $up.Days, $up.Hours, $up.Minutes
 'PS|    } catch { }
 'PS|    try {
-'PS|        $system = Get-CimInstance -ClassName Win32_ComputerSystem -OperationTimeoutSec 3
-'PS|        $ramText = '{0:N1} GiB installed' -f ($system.TotalPhysicalMemory / 1GB)
-'PS|        $modelText = '{0} {1}' -f $system.Manufacturer, $system.Model
+'PS|        $hardware = Get-CimInstance Win32_ComputerSystem -OperationTimeoutSec 3
+'PS|        $memory = '{0:N1} GiB installed' -f ($hardware.TotalPhysicalMemory / 1GB)
+'PS|        $model = '{0} {1}' -f $hardware.Manufacturer, $hardware.Model
 'PS|    } catch { }
 'PS|
 'PS|    [xml]$xaml = @'
@@ -150,7 +235,7 @@ End Sub
 'PS|              <ListView.View>
 'PS|                <GridView>
 'PS|                  <GridViewColumn Header="Shortcut name" Width="285"
-'PS|                                  DisplayMemberBinding="{Binding Shortcut}"/>
+'PS|                                  DisplayMemberBinding="{Binding Name}"/>
 'PS|                  <GridViewColumn Header="Shortcut updated" Width="160"
 'PS|                                  DisplayMemberBinding="{Binding Updated}"/>
 'PS|                </GridView>
@@ -178,28 +263,32 @@ End Sub
 'PS|    foreach ($name in @('Greeting','SessionInfo','RecentList','Progress','ProgressText')) {
 'PS|        $ui[$name] = $window.FindName($name)
 'PS|    }
-'PS|    $ui.Greeting.Text = 'Hello, {0}.' -f $user
+'PS|    $ui.Greeting.Text = 'Hello, {0}.' -f [Environment]::UserName
 'PS|    $ui.SessionInfo.Text = @(
-'PS|        "Account: $account"
-'PS|        "Computer: $computer"
+'PS|        ('Account: {0}' -f [Security.Principal.WindowsIdentity]::GetCurrent().Name)
+'PS|        ('Computer: {0}' -f [Environment]::MachineName)
 'PS|        "Windows: $osText"
-'PS|        "Device: $modelText"
-'PS|        "Memory: $ramText"
-'PS|        "Uptime: $uptimeText"
+'PS|        "Device: $model"
+'PS|        "Memory: $memory"
+'PS|        "Uptime: $uptime"
 'PS|        ('PowerShell: {0}' -f $PSVersionTable.PSVersion)
 'PS|        ('Local time: {0}' -f (Get-Date -Format 'yyyy-MM-dd HH:mm:ss'))
 'PS|    ) -join [Environment]::NewLine
-'PS|    $ui.RecentList.ItemsSource = $recentRows
+'PS|    $ui.RecentList.ItemsSource = $recent
 'PS|    $ui.ProgressText.Text = '0% complete'
-'PS|    $state = @{ Clock = (New-Object Diagnostics.Stopwatch); TimedOut = $false }
+'PS|    $state = @{
+'PS|        Clock = (New-Object Diagnostics.Stopwatch)
+'PS|        Started = $false
+'PS|        TimedOut = $false
+'PS|    }
 'PS|    $timer = New-Object Windows.Threading.DispatcherTimer
 'PS|    $timer.Interval = [TimeSpan]::FromMilliseconds(250)
 'PS|    $timer.Add_Tick({
 'PS|        $elapsed = $state.Clock.Elapsed.TotalSeconds
-'PS|        $percent = [Math]::Min(100, [int][Math]::Floor(100 * $elapsed / $autoCloseSeconds))
+'PS|        $percent = [Math]::Min(100, [int][Math]::Floor(100 * $elapsed / $seconds))
 'PS|        $ui.Progress.Value = $percent
 'PS|        $ui.ProgressText.Text = "$percent% complete"
-'PS|        if ($elapsed -ge $autoCloseSeconds) {
+'PS|        if ($elapsed -ge $seconds) {
 'PS|            $state.TimedOut = $true
 'PS|            $timer.Stop()
 'PS|            $window.Close()
@@ -213,34 +302,19 @@ End Sub
 'PS|        }
 'PS|    })
 'PS|    $window.Add_ContentRendered({
-'PS|        $state.Clock.Restart()
-'PS|        $timer.Start()
+'PS|        if (-not $state.Started) {
+'PS|            $state.Started = $true
+'PS|            $state.Clock.Restart()
+'PS|            $timer.Start()
+'PS|        }
 'PS|    })
-'PS|    $window.Add_Closed({ $timer.Stop() })
+'PS|    $window.Add_Closed({ $timer.Stop(); $state.Clock.Stop() })
 'PS|    [void]$window.ShowDialog()
-'PS|    $intro = 'This was an IT security awareness campaign.'
-'PS|    if (-not $state.TimedOut) {
-'PS|        $intro = 'You closed the screen early. This was an IT security awareness campaign.'
-'PS|    }
-'PS|    $debrief = @(
-'PS|        $intro
-'PS|        ''
-'PS|        'The blue screen and progress display were simulated.'
-'PS|        'An E-Mail and Teams Message was sent through your account.'
-'PS|        'Only your local session details and Recent shortcut metadata were displayed.'
-'PS|        'The Recent list is not a definitive history of files opened.'
-'PS|        ''
-'PS|        'If you find an unknown USB device, do not run its files or connect it to another PC.'
-'PS|        'Contact IT through your usual trusted channel.'
-'PS|    ) -join [Environment]::NewLine
-'PS|    [Windows.MessageBox]::Show($debrief, 'IT security awareness campaign',
-'PS|        [Windows.MessageBoxButton]::OK, [Windows.MessageBoxImage]::Information) | Out-Null
+'PS|    if ($state.TimedOut) { $exitCode = 0 } else { $exitCode = 2 }
 'PS|} catch {
-'PS|    if ($null -ne $timer) { $timer.Stop() }
-'PS|    if ($null -ne $window) {
-'PS|        try { $window.Close() } catch { }
-'PS|    }
-'PS|    exit 1
+'PS|    if ($null -ne $window) { try { $window.Close() } catch { } }
+'PS|    $exitCode = 1
 'PS|} finally {
 'PS|    if ($null -ne $timer) { $timer.Stop() }
 'PS|}
+'PS|exit $exitCode
