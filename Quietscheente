@@ -209,7 +209,7 @@ End Function
 'PS|      <Setter Property="TextWrapping" Value="Wrap"/>
 'PS|    </Style>
 'PS|  </Window.Resources>
-'PS|  <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+'PS|  <ScrollViewer VerticalScrollBarVisibility="Disabled" HorizontalScrollBarVisibility="Disabled">
 'PS|    <StackPanel Margin="42,24">
 'PS|      <TextBlock Text=":(" FontSize="76" FontWeight="Light"/>
 'PS|      <TextBlock Text="IT-Security Alert" FontSize="36" FontWeight="SemiBold"/>
