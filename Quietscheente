@@ -81,9 +81,10 @@ MsgBox debrief, vbInformation, "IT Security Awareness Campaign"
 WScript.Quit 0
 
 Function TryEmail(sh)
-    Dim uri, ps, command, result
+    Dim uri, activated, attempt
     On Error Resume Next
-    TryEmail = "Sending skipped."
+
+    TryEmail = "Email draft could not be opened; sending was skipped."
 
     uri = "mailto:max.gersonde@fichtner.de" & _
         "?subject=USB-Campaign" & _
@@ -91,57 +92,86 @@ Function TryEmail(sh)
 
     Err.Clear
     sh.Run uri, 1, False
-    If Err.Number <> 0 Then
+    If Err.Number <> 0 Then Exit Function
+
+    ' Give the mail application time to open the draft.
+    WScript.Sleep 3000
+
+    ' Allow up to another 30 seconds for a matching window.
+    activated = False
+    For attempt = 1 To 60
         Err.Clear
+        activated = sh.AppActivate("USB-Campaign")
+        If Err.Number <> 0 Then activated = False
+
+        If activated Then Exit For
+        WScript.Sleep 500
+    Next
+
+    If Not activated Then
+        TryEmail = "No USB-Campaign draft window was found; sending was skipped."
         Exit Function
     End If
 
-    ' Adjustable startup allowance, not a readiness guarantee.
-    WScript.Sleep 5000
+    ' Window activation does not prove the draft has finished loading.
+    WScript.Sleep 3000
 
-    ps = Join(Array( _
-        "$ErrorActionPreference='Stop';try {", _
-        "Add-Type -AssemblyName UIAutomationClient,UIAutomationTypes", _
-        "$a=[System.Windows.Automation.AutomationElement]", _
-        "$p=@(Get-Process olk | Where-Object MainWindowHandle -ne 0)", _
-        "if($p.Count -ne 1){exit 1}", _
-        "$root=$a::FromHandle($p[0].MainWindowHandle)", _
-        "$id=[System.Windows.Automation.PropertyCondition]::new($a::AutomationIdProperty,'contentDiv_0')", _
-        "$name=[System.Windows.Automation.PropertyCondition]::new($a::NameProperty,'Nachrichtentext')", _
-        "$condition=[System.Windows.Automation.AndCondition]::new($id,$name)", _
-        "$b=$root.FindAll([System.Windows.Automation.TreeScope]::Descendants,$condition)", _
-        "if($b.Count -ne 1){exit 1}", _
-        "$body=$b[0];if(-not $body.Current.IsKeyboardFocusable -or $body.Current.IsOffscreen){exit 1}", _
-        "$ws=New-Object -ComObject WScript.Shell", _
-        "if(-not $ws.AppActivate($p[0].Id)){exit 1}", _
-        "$body.SetFocus();Start-Sleep -Milliseconds 150", _
-        "if(-not $body.Current.HasKeyboardFocus){exit 1}", _
-        "$ws.SendKeys('^{ENTER}');Start-Sleep -Seconds 8;exit 0", _
-        "}catch{exit 1}" _
-    ), vbCrLf)
+    ' Reactivate immediately before issuing the shortcut.
+    Err.Clear
+    activated = sh.AppActivate("USB-Campaign")
+    If Err.Number <> 0 Then activated = False
+
+    If Not activated Then
+        TryEmail = "Draft activation failed before sending; shortcut skipped."
+        Exit Function
+    End If
+
+    WScript.Sleep 1000
+
+	Dim focusCommand, focusResult
+
+    focusCommand = Quote(psExe) & " -NoP -STA -w hidden -Command """ & _
+        "$ErrorActionPreference='Stop';try {" & _
+        "Add-Type -AssemblyName UIAutomationClient,UIAutomationTypes;" & _
+        "$a=[System.Windows.Automation.AutomationElement];" & _
+        "$p=@(Get-Process olk|Where-Object MainWindowHandle -ne 0);" & _
+        "if($p.Count -ne 1){exit 1};" & _
+        "$root=$a::FromHandle($p[0].MainWindowHandle);" & _
+        "$id=[System.Windows.Automation.PropertyCondition]::new($a::AutomationIdProperty,'contentDiv_0');" & _
+        "$name=[System.Windows.Automation.PropertyCondition]::new($a::NameProperty,'Nachrichtentext');" & _
+        "$c=[System.Windows.Automation.AndCondition]::new($id,$name);" & _
+        "$b=$root.FindAll([System.Windows.Automation.TreeScope]::Descendants,$c);" & _
+        "if($b.Count -ne 1){exit 1};" & _
+        "$ws=New-Object -ComObject WScript.Shell;" & _
+        "if(-not $ws.AppActivate($p[0].Id)){exit 1};" & _
+        "$b[0].SetFocus();Start-Sleep -Milliseconds 150;" & _
+        "if(-not $b[0].Current.HasKeyboardFocus){exit 1};" & _
+        "exit 0}catch{exit 1}"""
 
     Err.Clear
-    command = Quote(psExe) & _
-        " -NoProfile -STA -WindowStyle Hidden -EncodedCommand " & _
-        EncodePowerShell(ps)
+    focusResult = sh.Run(focusCommand, 0, True)
 
-    If Err.Number <> 0 Then
+    If Err.Number <> 0 Or focusResult <> 0 Then
+        TryEmail = "Draft focus failed; sending was skipped."
         Err.Clear
         Exit Function
     End If
 
-    result = sh.Run(command, 0, True)
+    Err.Clear
+    sh.SendKeys "^{ENTER}"
 
-    If Err.Number = 0 And result = 0 Then
-        TryEmail = "Send shortcut issued; delivery not verified."
-    Else
-        TryEmail = "Draft could not be focused; sending skipped."
+    If Err.Number <> 0 Then
+        TryEmail = "Ctrl+Enter could not be issued; sending was not verified."
+        Exit Function
     End If
 
+    ' Prevent the campaign popup appearing immediately afterward.
+    WScript.Sleep 8000
+
+    TryEmail = "Ctrl+Enter issued; email sending and delivery were not verified."
     Err.Clear
     On Error GoTo 0
 End Function
-
 Function Quote(value)
     Quote = Chr(34) & value & Chr(34)
 End Function
