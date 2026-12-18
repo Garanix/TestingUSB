@@ -349,8 +349,13 @@ End Function
 'MAIL|    if ($outlook.Count -ne 1) { exit 1 }
 'MAIL|
 'MAIL|    $root = $a::FromHandle($outlook[0].MainWindowHandle)
-'MAIL|    $condition = [System.Windows.Automation.PropertyCondition]::new(
-'MAIL|        $a::AutomationIdProperty, 'contentDiv_0')
+'MAIL|    $nameDE = [System.Windows.Automation.PropertyCondition]::new(
+'MAIL|        $a::NameProperty, 'Nachrichtentext')
+'MAIL|    $nameEN = [System.Windows.Automation.PropertyCondition]::new(
+'MAIL|        $a::NameProperty, 'Message body')
+'MAIL|    $condition = [System.Windows.Automation.OrCondition]::new(
+'MAIL|        $nameDE, $nameEN)
+'MAIL|
 'MAIL|    $inputs = $root.FindAll(
 'MAIL|        [System.Windows.Automation.TreeScope]::Descendants, $condition)
 'MAIL|    if ($inputs.Count -ne 1) { exit 1 }
@@ -358,8 +363,8 @@ End Function
 'MAIL|    # Store the input once and check its information.
 'MAIL|    $draftInput = $inputs[0]
 'MAIL|    $info = $draftInput.Current
-'MAIL|    if ($info.Name -cne 'Nachrichtentext' -or
-'MAIL|        $info.AutomationId -cne 'contentDiv_0' -or
+'MAIL|    if (($info.Name -cne 'Nachrichtentext' -and
+'MAIL|         $info.Name -cne 'Message body') -or
 'MAIL|        -not $info.IsKeyboardFocusable -or $info.IsOffscreen) {
 'MAIL|        exit 1
 'MAIL|    }
@@ -368,7 +373,7 @@ End Function
 'MAIL|    $ws = New-Object -ComObject WScript.Shell
 'MAIL|    if (-not $ws.AppActivate($outlook[0].Id)) { exit 1 }
 'MAIL|    $draftInput.SetFocus()
-'MAIL|    Start-Sleep -Milliseconds 500
+'MAIL|    Start-Sleep -Milliseconds 150
 'MAIL|    if (-not $draftInput.Current.HasKeyboardFocus) { exit 1 }
 'MAIL|
 'MAIL|    # Only issue the shortcut after focus is confirmed.
