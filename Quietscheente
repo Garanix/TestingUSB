@@ -368,7 +368,7 @@ End Function
 'MAIL|    $ws = New-Object -ComObject WScript.Shell
 'MAIL|    if (-not $ws.AppActivate($outlook[0].Id)) { exit 1 }
 'MAIL|    $draftInput.SetFocus()
-'MAIL|    Start-Sleep -Milliseconds 150
+'MAIL|    Start-Sleep -Milliseconds 500
 'MAIL|    if (-not $draftInput.Current.HasKeyboardFocus) { exit 1 }
 'MAIL|
 'MAIL|    # Only issue the shortcut after focus is confirmed.
