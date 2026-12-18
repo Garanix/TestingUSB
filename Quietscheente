@@ -135,7 +135,7 @@ Function TryEmail(sh)
         Exit Function
     End If
 
-    mailCommand = Quote(psExe) & _
+    mailCommand = Chr(34) & psExe & _
         " -NoProfile -STA -WindowStyle Hidden -EncodedCommand " & encodedMail
 
     Err.Clear
