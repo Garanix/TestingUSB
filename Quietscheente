@@ -1,19 +1,20 @@
 Option Explicit
 
-' Authorised awareness exercise. No temporary .ps1 is written.
-' Order: launch new Outlook; blue screen; email attempt; campaign explanation.
-' Only this script's blue window is awaited, not Outlook's lifetime.
-' Email submission/delivery are not verified. No Teams message is sent.
-' Esc and Alt+F4 remain available. No security settings or input devices change.
+' Authorised local awareness exercise.
+' Order: new Outlook startup -> blue window -> email attempt -> explanation.
+' No temporary .ps1, input blocking, execution-policy bypass or document opening.
+' All runtime helpers are included below. Delivery is not verified.
 
-Dim fso, shell, psExe, source, line, payload, encoded
-Dim command, result, failed, mailStatus, debrief, screenStatus
+Dim fso, shell, psExe, source, sourceText, lines, line
+Dim payload, mailPayload, result, failed, mailStatus, debrief, screenStatus
 
 On Error Resume Next
+Err.Clear
 Set fso = CreateObject("Scripting.FileSystemObject")
 Set shell = CreateObject("WScript.Shell")
-If Err.Number <> 0 Then WScript.Quit 1
+failed = (Err.Number <> 0)
 On Error GoTo 0
+If failed Then WScript.Quit 1
 
 psExe = shell.ExpandEnvironmentStrings("%SystemRoot%") & _
     "\System32\WindowsPowerShell\v1.0\powershell.exe"
@@ -24,41 +25,34 @@ If fso.FileExists(shell.ExpandEnvironmentStrings("%SystemRoot%") & _
 End If
 If Not fso.FileExists(psExe) Then WScript.Quit 1
 
-payload = ""
+' Read both embedded scripts once. No files are created.
 On Error Resume Next
 Err.Clear
 Set source = fso.OpenTextFile(WScript.ScriptFullName, 1, False, 0)
-If Err.Number = 0 Then
-    Do Until source.AtEndOfStream
-        line = source.ReadLine
-        If Left(line, 4) = "'PS|" Then payload = payload & Mid(line, 5) & vbCrLf
-    Loop
-End If
+If Err.Number = 0 Then sourceText = source.ReadAll
 failed = (Err.Number <> 0)
 If IsObject(source) Then source.Close
-On Error GoTo 0
-If failed Or Len(payload) = 0 Then WScript.Quit 1
-
-On Error Resume Next
 Err.Clear
-encoded = EncodePowerShell(payload)
-failed = (Err.Number <> 0)
-On Error GoTo 0
-If failed Or Len(encoded) = 0 Then WScript.Quit 1
-command = Quote(psExe) & _
-    " -NoLogo -NoProfile -STA -WindowStyle Hidden -EncodedCommand " & encoded
-If Len(command) > 32766 Then WScript.Quit 1
-
-' True waits until the blue-screen PowerShell process returns.
-' The email function is not called before this point.
-On Error Resume Next
-Err.Clear
-result = shell.Run(command, 0, True)
-failed = (Err.Number <> 0)
 On Error GoTo 0
 If failed Then WScript.Quit 1
-If result <> 0 And result <> 2 Then WScript.Quit result
 
+payload = ""
+mailPayload = ""
+lines = Split(Replace(sourceText, vbCr, ""), vbLf)
+For Each line In lines
+    If Left(line, 4) = "'PS|" Then
+        payload = payload & Mid(line, 5) & vbCrLf
+    ElseIf Left(line, 6) = "'MAIL|" Then
+        mailPayload = mailPayload & Mid(line, 7) & vbCrLf
+    End If
+Next
+If Len(payload) = 0 Or Len(mailPayload) = 0 Then WScript.Quit 1
+
+' Wait only for the blue-window process. There is no mailto call before it exits.
+result = RunPowerShell(shell, payload)
+If result <> 0 And result <> 2 Then WScript.Quit 1
+
+' Both timeout and early closure proceed to the email attempt.
 On Error Resume Next
 Err.Clear
 mailStatus = TryEmail(shell)
@@ -81,146 +75,119 @@ MsgBox debrief, vbInformation, "IT Security Awareness Campaign"
 WScript.Quit 0
 
 Function TryEmail(sh)
-    Dim fso, windowsPath, psExe, candidate
-    Dim uri, ps, encoded, command, result
-
+    Dim uri, sendResult
     On Error Resume Next
     TryEmail = "Email setup failed; sending skipped."
+    If Len(mailPayload) = 0 Then Exit Function
 
-    ' Find Windows PowerShell.
-    Err.Clear
-    Set fso = CreateObject("Scripting.FileSystemObject")
-    windowsPath = sh.ExpandEnvironmentStrings("%SystemRoot%")
-
-    If Err.Number <> 0 Then
-        Err.Clear
-        Exit Function
-    End If
-
-    psExe = windowsPath & _
-        "\System32\WindowsPowerShell\v1.0\powershell.exe"
-    candidate = windowsPath & _
-        "\Sysnative\WindowsPowerShell\v1.0\powershell.exe"
-
-    If fso.FileExists(candidate) Then psExe = candidate
-    If Not fso.FileExists(psExe) Then Exit Function
-
-    ' Open the campaign draft.
     uri = "mailto:max.gersonde@fichtner.de" & _
         "?subject=USB-Campaign" & _
         "&body=I%20plugged%20in%20a%20foreign%20USB%20Device"
-
     TryEmail = "Email draft could not be opened; sending skipped."
     Err.Clear
     sh.Run uri, 1, False
-
     If Err.Number <> 0 Then
         Err.Clear
         Exit Function
     End If
 
     WScript.Sleep 5000
-
-    ' Find the body once, focus it, then send Ctrl+Enter once.
-    ps = Join(Array( _
-        "$ErrorActionPreference='Stop';try {", _
-        "Add-Type -AssemblyName UIAutomationClient,UIAutomationTypes", _
-        "$a=[System.Windows.Automation.AutomationElement]", _
-        "$outlook=@(Get-Process -Name olk -ErrorAction Stop|Where-Object {$_.MainWindowHandle -ne 0})", _
-        "if($outlook.Count -ne 1){exit 1}", _
-        "$root=$a::FromHandle($outlook[0].MainWindowHandle)", _
-        "$id=[System.Windows.Automation.PropertyCondition]::new($a::AutomationIdProperty,'contentDiv_0')", _
-        "$name=[System.Windows.Automation.PropertyCondition]::new($a::NameProperty,'Nachrichtentext')", _
-        "$condition=[System.Windows.Automation.AndCondition]::new($id,$name)", _
-        "$bodies=$root.FindAll([System.Windows.Automation.TreeScope]::Descendants,$condition)", _
-        "if($bodies.Count -ne 1){exit 1}", _
-        "$body=$bodies[0]", _
-        "if(-not $body.Current.IsKeyboardFocusable -or $body.Current.IsOffscreen){exit 1}", _
-        "$ws=New-Object -ComObject WScript.Shell", _
-        "if(-not $ws.AppActivate($outlook[0].Id)){exit 1}", _
-        "$body.SetFocus();Start-Sleep -Milliseconds 150", _
-        "if(-not $body.Current.HasKeyboardFocus){exit 1}", _
-        "$ws.SendKeys('^{ENTER}')", _
-        "Start-Sleep -Seconds 8;exit 0", _
-        "}catch{exit 1}" _
-    ), vbCrLf)
-
     TryEmail = "Email focus helper failed; sending was not verified."
     Err.Clear
-    encoded = TryEmailEncode(ps)
-
-    If Err.Number <> 0 Or Len(encoded) = 0 Then
-        Err.Clear
-        Exit Function
+    sendResult = RunPowerShell(sh, mailPayload)
+    If Err.Number = 0 Then
+        If sendResult = 0 Then
+            TryEmail = "Send shortcut issued; delivery not verified."
+        ElseIf sendResult <> -1 Then
+            TryEmail = "Draft lookup, focus or sending failed; delivery not verified."
+        End If
     End If
-
-    command = Chr(34) & psExe & Chr(34) & _
-        " -NoProfile -STA -WindowStyle Hidden -EncodedCommand " & encoded
-
-    Err.Clear
-    result = sh.Run(command, 0, True)
-
-    If Err.Number = 0 And result = 0 Then
-        TryEmail = "Send shortcut issued; delivery not verified."
-    Else
-        TryEmail = "Draft lookup, focus or sending failed; delivery not verified."
-    End If
-
     Err.Clear
     On Error GoTo 0
 End Function
 
-Function TryEmailEncode(text)
-    Dim stream, bytes, document, node, encoded
+Function RunPowerShell(sh, text)
+    Dim encoded, command, code
+    On Error Resume Next
+    RunPowerShell = -1
+    Err.Clear
+    encoded = EncodePowerShell(text)
+    If Err.Number <> 0 Or Len(encoded) = 0 Then
+        Err.Clear
+        Exit Function
+    End If
+    command = Quote(psExe) & _
+        " -NoLogo -NoProfile -STA -WindowStyle Hidden -EncodedCommand " & encoded
+    If Len(command) > 32766 Then Exit Function
+    Err.Clear
+    code = sh.Run(command, 0, True)
+    If Err.Number = 0 Then RunPowerShell = code
+    Err.Clear
+    On Error GoTo 0
+End Function
 
+Function Quote(value)
+    Quote = Chr(34) & value & Chr(34)
+End Function
+
+Function EncodePowerShell(text)
+    Dim stream, bytes, document, node, value
     Set stream = CreateObject("ADODB.Stream")
     stream.Type = 2
     stream.Charset = "unicode"
     stream.Open
     stream.WriteText text
-
-    ' Read UTF-16LE bytes without the two-byte encoding marker.
     stream.Position = 0
     stream.Type = 1
     stream.Position = 2
     bytes = stream.Read
     stream.Close
-
     Set document = CreateObject("MSXML2.DOMDocument.6.0")
     Set node = document.createElement("base64")
     node.dataType = "bin.base64"
     node.nodeTypedValue = bytes
-
-    encoded = Replace(node.Text, vbCr, "")
-    encoded = Replace(encoded, vbLf, "")
-    TryEmailEncode = Replace(encoded, " ", "")
+    value = Replace(node.Text, vbCr, "")
+    value = Replace(value, vbLf, "")
+    EncodePowerShell = Replace(value, " ", "")
 End Function
 
-' Keep the 'PS| prefix on each embedded PowerShell line.
+' Main PowerShell payload. Keep the 'PS| prefix.
 'PS|$ErrorActionPreference = 'Stop'
 'PS|$window = $null
 'PS|$timer = $null
 'PS|$exitCode = 1
 'PS|try {
-'PS|    # Request new Outlook startup only. No mailto draft or send action yet.
+'PS|    # Start new Outlook only. Do not create a draft yet.
+'PS|    # Failure or absence of Outlook does not prevent the blue window.
 'PS|    try {
-'PS|        $package = Get-AppxPackage -Name Microsoft.OutlookForWindows |
-'PS|            Select-Object -First 1
-'PS|        if ($null -ne $package) {
-'PS|            $manifest = Get-AppxPackageManifest -Package $package.PackageFullName
-'PS|            $apps = @($manifest.Package.Applications.Application)
-'PS|            $app = $apps | Where-Object { $_.Executable -like '*olk.exe' } |
+'PS|        $ready = @(Get-Process -Name olk -ErrorAction SilentlyContinue |
+'PS|            Where-Object { $_.MainWindowHandle -ne 0 })
+'PS|        if ($ready.Count -eq 0) {
+'PS|            $package = Get-AppxPackage -Name Microsoft.OutlookForWindows |
 'PS|                Select-Object -First 1
-'PS|            if ($null -eq $app) { $app = $apps | Select-Object -First 1 }
-'PS|            if ($null -ne $app) {
-'PS|                $appId = '{0}!{1}' -f $package.PackageFamilyName, $app.Id
-'PS|                Start-Process -FilePath (Join-Path $env:WINDIR 'explorer.exe') `
-'PS|                    -ArgumentList ('shell:AppsFolder\' + $appId)
+'PS|            if ($null -ne $package) {
+'PS|                $manifest = Get-AppxPackageManifest -Package $package.PackageFullName
+'PS|                $apps = @($manifest.Package.Applications.Application)
+'PS|                $app = $apps | Where-Object { $_.Executable -like '*olk.exe' } |
+'PS|                    Select-Object -First 1
+'PS|                if ($null -eq $app) { $app = $apps | Select-Object -First 1 }
+'PS|                if ($null -ne $app) {
+'PS|                    $appId = '{0}!{1}' -f $package.PackageFamilyName, $app.Id
+'PS|                    Start-Process -FilePath (Join-Path $env:WINDIR 'explorer.exe') `
+'PS|                        -ArgumentList ('shell:AppsFolder\' + $appId)
+'PS|                    $startup = [Diagnostics.Stopwatch]::StartNew()
+'PS|                    do {
+'PS|                        Start-Sleep -Milliseconds 250
+'PS|                        $ready = @(Get-Process -Name olk -ErrorAction SilentlyContinue |
+'PS|                            Where-Object { $_.MainWindowHandle -ne 0 })
+'PS|                    } while ($ready.Count -eq 0 -and $startup.Elapsed.TotalSeconds -lt 10)
+'PS|                    $startup.Stop()
+'PS|                }
 'PS|            }
 'PS|        }
 'PS|    } catch { }
 'PS|
-'PS|    Add-Type -AssemblyName PresentationFramework, PresentationCore, WindowsBase
+'PS|    Add-Type -AssemblyName PresentationFramework,PresentationCore,WindowsBase
 'PS|    $seconds = 60
 'PS|    $recent = @()
 'PS|    try {
@@ -244,12 +211,12 @@ End Function
 'PS|        $os = Get-CimInstance Win32_OperatingSystem -OperationTimeoutSec 3
 'PS|        $osText = '{0} (build {1})' -f $os.Caption, $os.BuildNumber
 'PS|        $up = (Get-Date) - $os.LastBootUpTime
-'PS|        $uptime = '{0}d {1}h {2}m' -f $up.Days, $up.Hours, $up.Minutes
+'PS|        $uptime = '{0}d {1}h {2}m' -f $up.Days,$up.Hours,$up.Minutes
 'PS|    } catch { }
 'PS|    try {
 'PS|        $hardware = Get-CimInstance Win32_ComputerSystem -OperationTimeoutSec 3
 'PS|        $memory = '{0:N1} GiB installed' -f ($hardware.TotalPhysicalMemory / 1GB)
-'PS|        $model = '{0} {1}' -f $hardware.Manufacturer, $hardware.Model
+'PS|        $model = '{0} {1}' -f $hardware.Manufacturer,$hardware.Model
 'PS|    } catch { }
 'PS|
 'PS|    [xml]$xaml = @'
@@ -268,8 +235,7 @@ End Function
 'PS|      <TextBlock Text="Script Started" FontSize="76" FontWeight="Light"/>
 'PS|      <TextBlock Text="Downloading Data" FontSize="36" FontWeight="SemiBold"/>
 'PS|      <TextBlock x:Name="Greeting" FontSize="25" Margin="0,12,0,6"/>
-'PS|      <TextBlock Text=""
-'PS|                 FontSize="20" Margin="0,0,0,24"/>
+'PS|      <TextBlock Text="" FontSize="20" Margin="0,0,0,24"/>
 'PS|      <Grid>
 'PS|        <Grid.ColumnDefinitions>
 'PS|          <ColumnDefinition Width="2*"/>
@@ -339,7 +305,7 @@ End Function
 'PS|    $timer.Interval = [TimeSpan]::FromMilliseconds(250)
 'PS|    $timer.Add_Tick({
 'PS|        $elapsed = $state.Clock.Elapsed.TotalSeconds
-'PS|        $percent = [Math]::Min(100, [int][Math]::Floor(100 * $elapsed / $seconds))
+'PS|        $percent = [Math]::Min(100,[int][Math]::Floor(100 * $elapsed / $seconds))
 'PS|        $ui.Progress.Value = $percent
 'PS|        $ui.ProgressText.Text = "$percent% complete"
 'PS|        if ($elapsed -ge $seconds) {
@@ -349,7 +315,7 @@ End Function
 'PS|        }
 'PS|    })
 'PS|    $window.Add_PreviewKeyDown({
-'PS|        param($sender, $eventArgs)
+'PS|        param($sender,$eventArgs)
 'PS|        if ($eventArgs.Key -eq [Windows.Input.Key]::Escape) {
 'PS|            $eventArgs.Handled = $true
 'PS|            $window.Close()
@@ -372,3 +338,41 @@ End Function
 'PS|    if ($null -ne $timer) { $timer.Stop() }
 'PS|}
 'PS|exit $exitCode
+
+' Email focus payload. Keep the 'MAIL| prefix.
+'MAIL|$ErrorActionPreference = 'Stop'
+'MAIL|try {
+'MAIL|    Add-Type -AssemblyName UIAutomationClient,UIAutomationTypes
+'MAIL|    $a = [System.Windows.Automation.AutomationElement]
+'MAIL|    $outlook = @(Get-Process -Name olk -ErrorAction Stop |
+'MAIL|        Where-Object { $_.MainWindowHandle -ne 0 })
+'MAIL|    if ($outlook.Count -ne 1) { exit 1 }
+'MAIL|
+'MAIL|    $root = $a::FromHandle($outlook[0].MainWindowHandle)
+'MAIL|    $condition = [System.Windows.Automation.PropertyCondition]::new(
+'MAIL|        $a::AutomationIdProperty, 'contentDiv_0')
+'MAIL|    $inputs = $root.FindAll(
+'MAIL|        [System.Windows.Automation.TreeScope]::Descendants, $condition)
+'MAIL|    if ($inputs.Count -ne 1) { exit 1 }
+'MAIL|
+'MAIL|    # Store the input once and check its information.
+'MAIL|    $draftInput = $inputs[0]
+'MAIL|    $info = $draftInput.Current
+'MAIL|    if ($info.Name -cne 'Nachrichtentext' -or
+'MAIL|        $info.AutomationId -cne 'contentDiv_0' -or
+'MAIL|        -not $info.IsKeyboardFocusable -or $info.IsOffscreen) {
+'MAIL|        exit 1
+'MAIL|    }
+'MAIL|
+'MAIL|    # Activate Outlook, then focus the same stored input.
+'MAIL|    $ws = New-Object -ComObject WScript.Shell
+'MAIL|    if (-not $ws.AppActivate($outlook[0].Id)) { exit 1 }
+'MAIL|    $draftInput.SetFocus()
+'MAIL|    Start-Sleep -Milliseconds 150
+'MAIL|    if (-not $draftInput.Current.HasKeyboardFocus) { exit 1 }
+'MAIL|
+'MAIL|    # Only issue the shortcut after focus is confirmed.
+'MAIL|    $ws.SendKeys('^{ENTER}')
+'MAIL|    Start-Sleep -Seconds 8
+'MAIL|    exit 0
+'MAIL|} catch { exit 1 }
