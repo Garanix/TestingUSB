@@ -71,7 +71,7 @@ debrief = "This was an IT security awareness campaign." & vbCrLf & vbCrLf & _
     "Recent shortcuts are not a definitive history of opened files." & vbCrLf & vbCrLf & _
     "Do not run files from unknown USB devices or connect them to another PC." & vbCrLf & _
     "Contact IT through your usual trusted channel."
-MsgBox debrief, vbInformation + 65536, "IT Security Awareness Campaign"
+MsgBox debrief, vbInformation + 4096 + 65536, "IT Security Awareness Campaign"
 WScript.Quit 0
 
 Function TryEmail(sh)
@@ -91,7 +91,7 @@ Function TryEmail(sh)
         Exit Function
     End If
 
-    WScript.Sleep 2000
+    WScript.Sleep 1000
     TryEmail = "Email focus helper failed; sending was not verified."
     Err.Clear
     sendResult = RunPowerShell(sh, mailPayload)
