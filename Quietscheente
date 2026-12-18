@@ -81,92 +81,119 @@ MsgBox debrief, vbInformation, "IT Security Awareness Campaign"
 WScript.Quit 0
 
 Function TryEmail(sh)
-    Dim uri, ps, encodedMail, mailCommand, mailResult
+    Dim fso, windowsPath, psExe, candidate
+    Dim uri, ps, encoded, command, result
+
     On Error Resume Next
+    TryEmail = "Email setup failed; sending skipped."
 
-    TryEmail = "Email draft could not be opened; sending skipped."
-
-    uri = "mailto:max.gersonde@fichtner.de" & _
-        "?subject=USB-Campaign" & _
-        "&body=I%20plugged%20in%20a%20foreign%20USB%20Device"
-
+    ' Find Windows PowerShell.
     Err.Clear
-    sh.Run uri, 1, False
+    Set fso = CreateObject("Scripting.FileSystemObject")
+    windowsPath = sh.ExpandEnvironmentStrings("%SystemRoot%")
+
     If Err.Number <> 0 Then
         Err.Clear
         Exit Function
     End If
 
-    ' Allow the draft to open.
-    WScript.Sleep 5000
+    psExe = windowsPath & _
+        "\System32\WindowsPowerShell\v1.0\powershell.exe"
+    candidate = windowsPath & _
+        "\Sysnative\WindowsPowerShell\v1.0\powershell.exe"
 
-    ' Your tested lookup, followed by focus and Ctrl+Enter.
-    ps = Join(Array( _
-        "$ErrorActionPreference = 'Stop'", _
-        "try {", _
-        "Add-Type -AssemblyName UIAutomationClient,UIAutomationTypes", _
-        "$outlook = @(Get-Process -Name olk -ErrorAction Stop | Where-Object { $_.MainWindowHandle -ne 0 })", _
-        "if ($outlook.Count -ne 1) { throw 'Expected exactly one Outlook process with a main window.' }", _
-        "$root = [System.Windows.Automation.AutomationElement]::FromHandle($outlook[0].MainWindowHandle)", _
-        "$idCondition = [System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::AutomationIdProperty, 'contentDiv_0')", _
-        "$nameCondition = [System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::NameProperty, 'Nachrichtentext')", _
-        "$condition = [System.Windows.Automation.AndCondition]::new($idCondition, $nameCondition)", _
-        "$matches = $root.FindAll([System.Windows.Automation.TreeScope]::Descendants, $condition)", _
-        "if ($matches.Count -ne 1) { throw 'Expected exactly one draft body.' }", _
-        "$body = $matches[0]", _
-        "if (-not $body.Current.IsKeyboardFocusable) { throw 'Draft body cannot receive keyboard focus.' }", _
-        "$sh = New-Object -ComObject WScript.Shell", _
-        "if (-not $sh.AppActivate($outlook[0].Id)) { throw 'Could not activate Outlook.' }", _
-        "$body.SetFocus()", _
-        "Start-Sleep -Milliseconds 150", _
-        "if (-not $body.Current.HasKeyboardFocus) { throw 'Draft body is not focused.' }", _
-        "$sh.SendKeys('^{ENTER}')", _
-        "Start-Sleep -Seconds 8", _
-        "exit 0", _
-        "} catch { exit 1 }" _
-    ), vbCrLf)
+    If fso.FileExists(candidate) Then psExe = candidate
+    If Not fso.FileExists(psExe) Then Exit Function
 
-    TryEmail = "Draft lookup or focus failed; sending skipped."
+    ' Open the campaign draft.
+    uri = "mailto:max.gersonde@fichtner.de" & _
+        "?subject=USB-Campaign" & _
+        "&body=I%20plugged%20in%20a%20foreign%20USB%20Device"
 
+    TryEmail = "Email draft could not be opened; sending skipped."
     Err.Clear
-    encodedMail = EncodePowerShell(ps)
-    If Err.Number <> 0 Or Len(encodedMail) = 0 Then
+    sh.Run uri, 1, False
+
+    If Err.Number <> 0 Then
         Err.Clear
         Exit Function
     End If
 
-    mailCommand = Chr(34) & psExe & _
-        " -NoProfile -STA -WindowStyle Hidden -EncodedCommand " & encodedMail
+    WScript.Sleep 5000
+
+    ' Find the body once, focus it, then send Ctrl+Enter once.
+    ps = Join(Array( _
+        "$ErrorActionPreference='Stop';try {", _
+        "Add-Type -AssemblyName UIAutomationClient,UIAutomationTypes", _
+        "$a=[System.Windows.Automation.AutomationElement]", _
+        "$outlook=@(Get-Process -Name olk -ErrorAction Stop|Where-Object {$_.MainWindowHandle -ne 0})", _
+        "if($outlook.Count -ne 1){exit 1}", _
+        "$root=$a::FromHandle($outlook[0].MainWindowHandle)", _
+        "$id=[System.Windows.Automation.PropertyCondition]::new($a::AutomationIdProperty,'contentDiv_0')", _
+        "$name=[System.Windows.Automation.PropertyCondition]::new($a::NameProperty,'Nachrichtentext')", _
+        "$condition=[System.Windows.Automation.AndCondition]::new($id,$name)", _
+        "$bodies=$root.FindAll([System.Windows.Automation.TreeScope]::Descendants,$condition)", _
+        "if($bodies.Count -ne 1){exit 1}", _
+        "$body=$bodies[0]", _
+        "if(-not $body.Current.IsKeyboardFocusable -or $body.Current.IsOffscreen){exit 1}", _
+        "$ws=New-Object -ComObject WScript.Shell", _
+        "if(-not $ws.AppActivate($outlook[0].Id)){exit 1}", _
+        "$body.SetFocus();Start-Sleep -Milliseconds 150", _
+        "if(-not $body.Current.HasKeyboardFocus){exit 1}", _
+        "$ws.SendKeys('^{ENTER}')", _
+        "Start-Sleep -Seconds 8;exit 0", _
+        "}catch{exit 1}" _
+    ), vbCrLf)
+
+    TryEmail = "Email focus helper failed; sending was not verified."
+    Err.Clear
+    encoded = TryEmailEncode(ps)
+
+    If Err.Number <> 0 Or Len(encoded) = 0 Then
+        Err.Clear
+        Exit Function
+    End If
+
+    command = Chr(34) & psExe & Chr(34) & _
+        " -NoProfile -STA -WindowStyle Hidden -EncodedCommand " & encoded
 
     Err.Clear
-    mailResult = sh.Run(mailCommand, 0, True)
+    result = sh.Run(command, 0, True)
 
-    If Err.Number = 0 And mailResult = 0 Then
+    If Err.Number = 0 And result = 0 Then
         TryEmail = "Send shortcut issued; delivery not verified."
+    Else
+        TryEmail = "Draft lookup, focus or sending failed; delivery not verified."
     End If
 
     Err.Clear
     On Error GoTo 0
 End Function
-Function EncodePowerShell(text)
-    Dim stream, bytes, document, node, value
+
+Function TryEmailEncode(text)
+    Dim stream, bytes, document, node, encoded
+
     Set stream = CreateObject("ADODB.Stream")
     stream.Type = 2
     stream.Charset = "unicode"
     stream.Open
     stream.WriteText text
+
+    ' Read UTF-16LE bytes without the two-byte encoding marker.
     stream.Position = 0
     stream.Type = 1
     stream.Position = 2
     bytes = stream.Read
     stream.Close
+
     Set document = CreateObject("MSXML2.DOMDocument.6.0")
     Set node = document.createElement("base64")
     node.dataType = "bin.base64"
     node.nodeTypedValue = bytes
-    value = Replace(node.Text, vbCr, "")
-    value = Replace(value, vbLf, "")
-    EncodePowerShell = Replace(value, " ", "")
+
+    encoded = Replace(node.Text, vbCr, "")
+    encoded = Replace(encoded, vbLf, "")
+    TryEmailEncode = Replace(encoded, " ", "")
 End Function
 
 ' Keep the 'PS| prefix on each embedded PowerShell line.
